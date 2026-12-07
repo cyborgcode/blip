@@ -1,0 +1,9 @@
+{
+  "uuid": "blip-helper@cyborgcode.github.io",
+  "name": "Blip helper",
+  "description": "Part of the Blip app: draws the other computer's cursor and lets your mouse and keyboard cross to it. Installed and managed by Blip.",
+  "shell-version": ["46", "47", "48", "49", "50"],
+  "settings-schema": "org.gnome.shell.extensions.blip-helper",
+  "url": "https://github.com/cyborgcode/blip",
+  "version": 2
+}

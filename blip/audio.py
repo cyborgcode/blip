@@ -1,9 +1,9 @@
-"""Headphones follow the cursor.
+"""Headphones on one machine, sound from either.
 
-One machine (the "hub") has the headphones. When the cursor is on the *other* machine,
+One machine (the "hub") has the headphones. When you choose to hear the *other* machine,
 that machine's sound is redirected into a virtual sink, captured, and streamed to the
-hub, which plays it into the headphones and mutes its own apps. When the cursor comes
-back, everything is restored.
+hub, which plays it into the headphones and mutes its own apps. Switching back restores
+everything.
 
 Uses pactl/parec/pacat, which work on both PulseAudio and PipeWire (pipewire-pulse).
 """
@@ -14,12 +14,12 @@ import shutil
 import subprocess
 import threading
 
-log = logging.getLogger('linkdesk.audio')
+log = logging.getLogger('blip.audio')
 
 RATE, CHANNELS = 48000, 2
 CHUNK = RATE * CHANNELS * 2 // 50          # 20 ms of s16le
-SEND_SINK = 'linkdesk_send'
-STREAM_TAG = 'linkdesk.stream'
+SEND_SINK = 'blip_send'
+STREAM_TAG = 'blip.stream'
 
 
 def available():
@@ -56,14 +56,14 @@ def cleanup_leftovers():
 
 
 class Streamer:
-    """Runs on the machine without headphones while it has the cursor."""
+    """Runs on the machine without headphones while you listen to it."""
 
     def __init__(self, connect_fn):
         self.connect_fn = connect_fn       # () -> net.Connection for the audio channel
         self._cv = threading.Condition()
         self._want = False
         self._proc = None
-        self._thread = threading.Thread(target=self._loop, name='ld-audio-send', daemon=True)
+        self._thread = threading.Thread(target=self._loop, name='blip-audio-send', daemon=True)
         self._thread.start()
 
     def set_active(self, active):
@@ -94,7 +94,7 @@ class Streamer:
         try:
             cleanup_leftovers()
             module = pactl('load-module', 'module-null-sink', 'sink_name=%s' % SEND_SINK,
-                           'sink_properties=device.description=LinkDesk-Headphones', check=True)
+                           'sink_properties=device.description=Blip-Headphones', check=True)
             idx = _sink_index(SEND_SINK)
             pactl('set-default-sink', SEND_SINK)
             for si in pactl_json('list', 'sink-inputs'):
@@ -103,7 +103,7 @@ class Streamer:
             conn = self.connect_fn()
             proc = subprocess.Popen(['parec', '-d', SEND_SINK + '.monitor', '--raw', '--format=s16le',
                                      '--rate=%d' % RATE, '--channels=%d' % CHANNELS, '--latency-msec=20',
-                                     '--client-name=LinkDesk'],
+                                     '--client-name=Blip'],
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             with self._cv:
                 self._proc = proc
@@ -156,7 +156,7 @@ class Receiver:
             self._stop_locked()
             self._proc = subprocess.Popen(
                 ['pacat', '--playback', '--raw', '--format=s16le', '--rate=%d' % RATE,
-                 '--channels=%d' % CHANNELS, '--latency-msec=60', '--client-name=LinkDesk',
+                 '--channels=%d' % CHANNELS, '--latency-msec=60', '--client-name=Blip',
                  '--stream-name=Sound from %s' % peer_name, '--property=%s=1' % STREAM_TAG],
                 stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
             self._stop = threading.Event()
@@ -197,7 +197,7 @@ class Receiver:
         while not stop.is_set():
             for si in pactl_json('list', 'sink-inputs'):
                 props = si.get('properties') or {}
-                if props.get(STREAM_TAG) == '1' or props.get('application.name') == 'LinkDesk':
+                if props.get(STREAM_TAG) == '1' or props.get('application.name') == 'Blip':
                     continue
                 if not si.get('mute') and si['index'] not in self._muted:
                     pactl('set-sink-input-mute', str(si['index']), '1')

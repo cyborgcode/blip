@@ -29,11 +29,11 @@ _CODE_LEN = 20  # ~99 bits
 
 
 def config_dir():
-    override = os.environ.get('LINKDESK_CONFIG_DIR')
+    override = os.environ.get('BLIP_CONFIG_DIR')
     if override:
         return override
     base = os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')
-    return os.path.join(base, 'linkdesk')
+    return os.path.join(base, 'blip')
 
 
 def config_path():
@@ -48,8 +48,8 @@ def new_pairing_code():
 def normalize_code(code):
     raw = ''.join(ch for ch in code.upper() if ch.isalnum())
     if len(raw) != _CODE_LEN or any(ch not in _ALPHABET for ch in raw):
-        raise ValueError('pairing code must be %d characters from the code alphabet '
-                         '(copy it exactly as `linkdesk init` printed it)' % _CODE_LEN)
+        raise ValueError('A pairing code is %d letters and digits, like KQ7M-X2PD-…. '
+                         'Copy it exactly as the other machine shows it.' % _CODE_LEN)
     return raw
 
 
@@ -58,12 +58,12 @@ def format_code(raw):
 
 
 def psk_from_code(code):
-    return hashlib.sha256(b'linkdesk-psk-v1:' + normalize_code(code).encode()).digest()
+    return hashlib.sha256(b'blip-psk-v1:' + normalize_code(code).encode()).digest()
 
 
 def group_id(code):
     """Public identifier for a pairing, used in discovery beacons. Reveals nothing about the key."""
-    return hmac.new(psk_from_code(code), b'linkdesk-group', hashlib.sha256).hexdigest()[:16]
+    return hmac.new(psk_from_code(code), b'blip-group', hashlib.sha256).hexdigest()[:16]
 
 
 def resolve_color(value):
@@ -78,6 +78,13 @@ def resolve_color(value):
     raise ValueError('color must be a name (%s) or #rrggbb' % ', '.join(COLORS))
 
 
+def color_name(hex_value):
+    for name, value in COLORS.items():
+        if value == (hex_value or '').lower():
+            return name
+    return None
+
+
 DEFAULTS = {
     'node_id': None,
     'name': None,
@@ -89,12 +96,13 @@ DEFAULTS = {
     # Settings both machines agree on. The newest copy wins when they connect.
     'shared': {
         'layout': {'side': 'right', 'offset': 0},  # where the *peer* sits relative to this machine
-        'headphones': None,  # name of the machine the headphones are plugged into
+        'headphones': None,  # node id of the machine the headphones are plugged into
+        'listen': None,      # node id of the machine whose sound plays in the headphones
         'ts': 0.0,
     },
-    # Last seen info about the peer, so the arrange window works offline.
+    'clipboard': True,       # share the clipboard with the other machine
+    # Last seen info about the peer, so the window works offline.
     'peer_cache': {'name': None, 'color': None, 'screen': None},
-    'cursor': {'style': 'full'},  # 'full' = colored arrow + label, 'label' = system cursor + label
 }
 
 
@@ -108,6 +116,11 @@ def _merge(base, extra):
     return out
 
 
+def default_name():
+    host = socket.gethostname().split('.')[0]
+    return host[:1].upper() + host[1:] if host else 'This computer'
+
+
 def load():
     path = config_path()
     data = {}
@@ -118,7 +131,7 @@ def load():
     if not cfg['node_id']:
         cfg['node_id'] = secrets.token_hex(8)
     if not cfg['name']:
-        cfg['name'] = socket.gethostname()
+        cfg['name'] = default_name()
     return cfg
 
 

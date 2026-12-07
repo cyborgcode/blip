@@ -3,5 +3,7 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
+# Built by install.sh / the app when the helper is installed
+gschemas.compiled
 # Local pairing/config must never be committed
 config.json

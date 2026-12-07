@@ -1,6 +1,6 @@
 import unittest
 
-from linkdesk import layout as L
+from blip import layout as L
 
 DESK = [{'x': 0, 'y': 0, 'width': 1920, 'height': 1080}]
 LAPTOP = (1366, 768)

@@ -1,150 +1,163 @@
-# LinkDesk
+# Blip
 
-Use two Ubuntu GNOME computers like one computer with two screens.
+Use two GNOME computers side by side, like one desk with two screens, where **each
+computer keeps its own cursor**.
 
-- Push the cursor off the edge of one screen and it appears on the other machine.
-- Every keyboard, mouse and touchpad works on both screens. Touchpad tap-to-click,
-  two-finger scrolling and gestures keep working, because the other machine receives
-  a virtual copy of the real device.
-- The cursor is drawn as a colored arrow with a name tag, so you can always see which
-  machine's mouse or touchpad is moving it.
-- The headphones follow the cursor: you hear whichever machine the cursor is on.
-- Everything between the machines is encrypted with a pairing code.
+- Push your cursor through the edge that faces the other computer and it "blips" over:
+  it vanishes from your screen and appears on the other one as a colored arrow with
+  your name on it.
+- The other computer's own cursor stays where it is, normal as ever. Both cursors can
+  be on the same screen at once, and both can point, click, right-click, scroll and drag.
+- Your keyboard follows your cursor. If both cursors are on the same screen, both
+  keyboards type into the window that has focus; whoever clicked last chose that window.
+- Copy on one computer, paste on the other (text and images).
+- Headphones plugged into one computer can play the sound of either one; switch with
+  the top-bar menu or **Super+Alt+H**.
 
-Requirements: Ubuntu 25.04 or newer (Python 3.13+) with GNOME 46–50 on both machines,
-on the same local network.
+Made for Ubuntu 25.04 or newer (GNOME 46–50 on Wayland), with both computers on the
+same network.
 
-## Install (on both machines)
-
-Copy this folder to both machines, then on each one:
+## Install (on both computers)
 
 ```bash
+git clone https://github.com/cyborgcode/blip.git
+cd blip
 ./install.sh
 ```
 
-It installs a few packages, lets your user read input devices and create virtual ones
-(the `input` group and `/dev/uinput`), and installs the GNOME Shell extension and a
-background service.
+No sudo needed. If a package is missing, the installer prints the one `apt` command to
+run first. Blip then appears in the app grid and runs in the background from now on.
+
+**Log out and back in once** on each computer. Blip comes with a small helper for GNOME
+Shell (only the compositor can draw a second cursor and click on its behalf on
+Wayland), and GNOME loads it at login. Until then Blip shows a reminder at the top of
+its window.
 
 ## Pair (once)
 
-On the desktop:
+1. Open Blip on one computer and choose **Create a pairing code**.
+2. Open Blip on the other computer and type that code in.
 
-```bash
-~/.local/bin/linkdesk init --name Desktop --color blue
-```
+They find each other on the network and connect. The code is the key: only a computer
+that has it can connect, and everything between the two (keystrokes included) is
+encrypted with it.
 
-It prints a pairing code like `KQ7M-X2PD-...`. On the laptop:
-
-```bash
-~/.local/bin/linkdesk pair KQ7M-X2PD-... --name Laptop --color orange
-```
-
-Then **log out and back in on both machines**. GNOME only loads new extensions and
-group memberships at login. LinkDesk then starts by itself every time you log in.
-
-Check that everything works:
-
-```bash
-linkdesk doctor
-```
-
-The machines find each other automatically. If they don't (some routers block that),
-give one of them the other's address: `linkdesk init ... --peer 192.168.1.22`, or edit
-`peer_host` in `~/.config/linkdesk/config.json`.
+From a terminal instead: `blip init` on the first computer, `blip pair CODE` on the
+second.
 
 ## Arrange the screens
 
-Click the two-screens icon in the top bar, then **Arrange screens…** (or run
-`linkdesk arrange`). Drag the other machine's screen to where it sits on your desk,
-like in GNOME's Displays settings, and click **Apply**. The blue line shows the stretch
-of edge the cursor crosses. Both machines update.
-
-## Headphones
-
-Tell LinkDesk where the headphones are plugged in, from the top-bar menu
-(**Headphones**) or:
-
-```bash
-linkdesk headphones here     # on the machine with the headphones
-```
-
-While the cursor is on the other machine, its sound is sent to the headphones and the
-headphone machine's own apps are muted. Move the cursor back and it switches back.
-`linkdesk headphones off` turns this off.
+In Blip, choose **Arrange screens** and drag the other computer's screen to where it
+sits on your desk, like GNOME's Displays settings. The cursors cross only where the two
+screens touch. The other computer picks up the same arrangement, mirrored.
 
 ## Using it
 
 | | |
 |---|---|
-| Move to the other screen | Push the cursor through the shared edge |
-| Bring the cursor home | **Ctrl + Alt + Shift + Esc** on this machine's keyboard |
-| Status | `linkdesk status`, or the top-bar menu |
-| Logs | `journalctl --user -u linkdesk -f` |
-| Restart | `systemctl --user restart linkdesk` |
+| Go to the other screen | Push through the edge shown in Arrange screens |
+| Come back | Push back through the same edge, or press **Ctrl+Alt+Shift+Esc** |
+| The visitor's name tag | Shows when it arrives and when it stops |
+| An idle visitor | Fades out after about 3 seconds; reappears where it was when it moves |
+| Dragging | Works with either cursor. While you drag with your own mouse, the visitor still moves, but its clicks and keys wait until you let go |
+| Sound | Top-bar icon → *Hear …*, or **Super+Alt+H**; set where the headphones are in Blip |
+| Clipboard | Shared automatically; turn it off in Blip |
 
-The cursor never crosses while a mouse button is held, so drags stay on their own screen.
+Blip follows each computer's accessibility settings: the name tags and the window use
+your text size (Large Text included), the visiting cursor is drawn at your cursor size
+on any display scale, and with Zoom on, the zoomed view stays put while your cursor is
+on the other computer.
 
-Cursor style: set `"cursor": {"style": "label"}` in `~/.config/linkdesk/config.json` to
-keep GNOME's normal cursor (with its text and resize shapes) and only add the name tag.
-The default `"full"` draws the colored arrow from the mockup.
+On the screen being visited, whichever mouse moved last drives the real pointer. When
+the visitor moves, your own cursor waits as a plain arrow; move your mouse and it
+carries on from there (so move before you click).
 
-## Smoother over Wi-Fi
+## Commands
 
-Wi-Fi power saving adds latency spikes that make the cursor stutter. On the laptop,
-while plugged in:
+```
+blip                 open the window
+blip status          what's connected, where each cursor is
+blip doctor          check the setup and say what to fix
+blip init / pair     pair from the terminal
+blip headphones here|there|off
+blip listen here|there|toggle
+```
+
+## If the computers don't find each other
+
+- Run `blip doctor` on both.
+- If the **ufw** firewall is on: `sudo ufw allow 24850/tcp && sudo ufw allow 24851/udp`
+- Some routers block discovery between devices. On either computer, choose **Quit
+  Blip** from its window menu, set `"peer_host"` to the other computer's address in
+  `~/.config/blip/config.json`, then open Blip again.
+
+Wi-Fi power saving can make the visiting cursor stutter. A cable on either computer
+helps most; on a plugged-in laptop you can also turn power saving off:
 
 ```bash
 sudo iw dev "$(iw dev | awk '/Interface/{print $2; exit}')" power_save off
 ```
 
-A cable on either machine helps most.
+## Uninstall
 
-## Security
+```bash
+./uninstall.sh            # keeps your pairing in ~/.config/blip
+./uninstall.sh --purge    # forgets it too
+```
 
-- Only a machine with the pairing code can connect. Traffic (including keystrokes) is
-  encrypted with TLS using a key derived from the code. `linkdesk init --force` makes a
-  new code.
-- Install puts your user in the `input` group, which lets programs running as you read
-  keyboards directly. `uninstall.sh` removes it.
-- Power and sleep keys are never sent across.
+### Coming from LinkDesk
+
+`install.sh` removes LinkDesk's app, service and extension for you. LinkDesk also made
+three system changes that Blip doesn't need; to undo them:
+
+```bash
+sudo rm -f /etc/udev/rules.d/60-linkdesk-uinput.rules /etc/modules-load.d/linkdesk-uinput.conf && sudo udevadm control --reload-rules && sudo gpasswd -d "$USER" input
+```
 
 ## How it works
 
 ```
- Desktop                                      Laptop
- ┌───────────────────────┐   TLS over LAN    ┌───────────────────────┐
- │ linkdesk daemon       │◀────────────────▶│ linkdesk daemon       │
- │  · evdev: grab+forward│  input events,    │  · uinput: virtual    │
- │  · uinput: replay     │  focus handover,  │    copies of desktop's│
- │  · audio stream       │  audio            │    keyboard & mouse   │
- │        ▲ D-Bus        │                   │        ▲ D-Bus        │
- │ GNOME Shell extension │                   │ GNOME Shell extension │
- │  edge watch, warp,    │                   │  edge watch, warp,    │
- │  labeled cursor       │                   │  labeled cursor       │
- └───────────────────────┘                   └───────────────────────┘
+ desktop                                     laptop
+ ┌──────────────────────────────┐            ┌──────────────────────────────┐
+ │ GNOME Shell + Blip helper    │            │ GNOME Shell + Blip helper    │
+ │  · watches your edge         │            │  · draws the visitor cursor  │
+ │  · captures mouse + keyboard │            │  · clicks/types for it       │
+ │    while your cursor is away │            │  · clipboard in/out          │
+ └──────────────┬───────────────┘            └──────────────▲───────────────┘
+                │ D-Bus                                     │ D-Bus
+ ┌──────────────▼───────────────┐  TLS (key from the code)  ┌┴─────────────────────────────┐
+ │ Blip app (runs in background)│ ────────────────────────▶ │ Blip app                     │
+ └──────────────────────────────┘   input, clipboard, sound └──────────────────────────────┘
 ```
 
-- `linkdesk/daemon.py`: connection, which screen has the cursor, handover.
-- `linkdesk/inputs.py`: reading, grabbing and forwarding devices; virtual copies.
-- `linkdesk/net.py`: encrypted framing, discovery.
-- `linkdesk/audio.py`: headphones follow the cursor (pactl/parec/pacat).
-- `linkdesk/layout.py`: screen arrangement math.
-- `extension/`: GNOME Shell extension (pointer position, edge zones, cursor overlay).
+- **App** (`blip/`, Python + GTK 4/libadwaita): the window, pairing, discovery (UDP
+  24851), the encrypted link (TCP 24850), settings, sound (PulseAudio/PipeWire tools).
+  It runs as a systemd user service, `blip.service`.
+- **Helper** (`helper/`, a GNOME Shell extension the app installs and enables itself):
+  the parts only the compositor can do on Wayland. While your cursor is away it holds a
+  modal grab so your input goes to the other computer instead of your windows, and it
+  hides your cursor. For a visitor, it draws the colored arrow and uses a virtual mouse
+  and keyboard to click and type where that arrow is. If the app stops, the helper
+  immediately gives you your cursor back.
+- Copies marked as secret by password managers are never sent.
 
 ## Development
 
 ```bash
-python3 -m unittest discover -s tests          # unit + two-daemon loopback tests
-python3 tests/headless/run_two_shells.py /tmp/shots
+python3 -m unittest discover -s tests                  # protocol, layout, two apps over loopback
+python3 tests/headless/run_two_shells.py /tmp/shots    # two private headless GNOME Shells
 ```
 
-The second command boots two private headless GNOME Shells (1920×1080 and 1366×768),
-runs the real extension and daemon in each, moves the cursor across, and saves
-screenshots. It does not touch your logged-in session.
+The second test starts two headless GNOME Shells with the real helper and app in each,
+pairs them, and checks crossing, clicks, typing, the drag rule, both cursors swapped,
+clipboard, going home and what happens if the app dies, saving screenshots along the
+way. It doesn't touch the desktop you're logged into.
 
 ## Not yet
 
-- Clipboard sharing, drag-and-drop of files.
-- Game controllers and drawing tablets stay on their own machine.
-- More than two machines.
+- Touchpad gestures (three- and four-finger swipes, pinch) stay on their own computer.
+- While the *visitor* is dragging, wait for it to finish before you click: GNOME
+  doesn't let Blip hold your click back, so it would land where the drag is.
+- When both cursors are on the *other* screens at the same time, the visiting cursor
+  can click and type but doesn't show hover effects.
+- Dragging files between the computers.

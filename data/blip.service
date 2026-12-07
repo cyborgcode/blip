@@ -1,0 +1,13 @@
+[Unit]
+Description=Blip: two computers side by side, each with its own cursor
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/blip --background
+# Quitting Blip from its menu exits cleanly and stays quit; crashes restart it.
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

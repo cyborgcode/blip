@@ -1,0 +1,6 @@
+{
+  "uuid": "bliptest@local",
+  "name": "Blip test driver",
+  "description": "Test-only: drives a private headless GNOME Shell for Blip's end-to-end test.",
+  "shell-version": ["46", "47", "48", "49", "50"]
+}

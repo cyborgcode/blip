@@ -1,7 +1,8 @@
-"""Two daemons talking over 127.0.0.1 with fake shell/input/mirror backends.
+"""Two services talking over 127.0.0.1 with a fake GNOME Shell helper.
 
-Covers: TLS pairing, settings sync, device mirroring, edge handover in both directions,
-event forwarding, the pull-here hotkey, and disconnect cleanup.
+Covers: TLS pairing, settings sync, both cursors crossing (also at the same time),
+input forwarding to the visitor, coming back through the edge, the bring-home hotkey,
+clipboard sharing, sound settings and disconnect cleanup.
 """
 
 import os
@@ -13,74 +14,44 @@ import unittest
 
 from gi.repository import GLib
 
-from linkdesk import config as C
-from linkdesk.daemon import Daemon, idle
+from blip import config as C
+from blip.service import Service, idle
 
-E_KEY, E_REL, E_SYN = 1, 2, 0
+TEXT = 'text/plain;charset=utf-8'
 
 
 class FakeShell:
     def __init__(self, w, h):
         self.available = True
+        self.version = 2
         self.monitors = [{'x': 0, 'y': 0, 'width': w, 'height': h, 'scale': 1}]
-        self.warps, self.zones, self.cursor, self.status = [], [], None, None
+        self.zones, self.status, self.captures = [], None, []
+        self.visitor, self.vevents, self.vleaves, self.clip = None, [], 0, []
 
     def get_layout(self):
-        return {'monitors': self.monitors}
-
-    def warp(self, x, y):
-        self.warps.append((x, y))
+        return {'monitors': self.monitors, 'primary': 0}
 
     def set_zones(self, zones):
         self.zones = zones
 
-    def set_cursor(self, state):
-        self.cursor = state
-
     def set_status(self, st):
         self.status = st
 
+    def capture(self, on, x=-1, y=-1):
+        self.captures.append((on, x, y))
 
-class FakeInputs:
-    def __init__(self, devices):
-        self.devices = devices
-        self.mode = 'local'
+    def visitor_enter(self, name, color, x, y):
+        self.visitor = (name, color, x, y)
 
-    def start(self):
-        pass
+    def visitor_events(self, events):
+        self.vevents.extend(tuple(e) for e in events)
 
-    def stop(self):
-        pass
+    def visitor_leave(self):
+        self.vleaves += 1
+        self.visitor = None
 
-    def set_mode(self, mode):
-        self.mode = mode
-
-    def describe_all(self):
-        return self.devices
-
-    def any_button_down(self):
-        return False
-
-
-class FakeMirror:
-    instances = []
-
-    def __init__(self, desc, owner):
-        self.desc, self.owner = desc, owner
-        self.frames, self.resets, self.closed = [], 0, False
-        FakeMirror.instances.append(self)
-
-    def write(self, events):
-        self.frames.append(events)
-
-    def buttons_down(self):
-        return False
-
-    def reset(self):
-        self.resets += 1
-
-    def close(self):
-        self.closed = True
+    def set_clipboard(self, mime, data):
+        self.clip.append((mime, data))
 
 
 def free_port():
@@ -96,7 +67,7 @@ def make_cfg(name, color, code, port, peer=None, layout=None, ts=0.0):
     cfg.update({'node_id': name.lower() + '0000', 'name': name, 'color': color, 'code': code, 'port': port,
                 'peer_host': peer})
     if layout:
-        cfg['shared'] = {'layout': layout, 'headphones': None, 'ts': ts}
+        cfg['shared'] = {'layout': layout, 'headphones': None, 'listen': None, 'ts': ts}
     return cfg
 
 
@@ -125,7 +96,7 @@ class LoopbackTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
-        os.environ['LINKDESK_CONFIG_DIR'] = cls._tmp.name
+        os.environ['BLIP_CONFIG_DIR'] = cls._tmp.name
         cls.loop = GLib.MainLoop()
         cls.thread = threading.Thread(target=cls.loop.run, daemon=True)
         cls.thread.start()
@@ -140,90 +111,95 @@ class LoopbackTest(unittest.TestCase):
         pa, pb = free_port(), free_port()
         self.desk_cfg = make_cfg('Desktop', '#2f7de1', code, pa, layout={'side': 'right', 'offset': 100}, ts=10.0)
         self.lap_cfg = make_cfg('Laptop', '#e0613a', code_b or code, pb, peer='127.0.0.1:%d' % pa)
-        mouse = {'id': 1, 'kind': 'pointer', 'name': 'Mouse', 'bus': 3, 'vendor': 1, 'product': 2,
-                 'version': 1, 'props': [], 'caps': {'2': [0, 1]}}
-        touchpad = {'id': 1, 'kind': 'touchpad', 'name': 'Touchpad', 'bus': 0x18, 'vendor': 3, 'product': 4,
-                    'version': 1, 'props': [0], 'caps': {}}
-        self.desk = Daemon(self.desk_cfg, shell=FakeShell(1920, 1080), inputs=FakeInputs([mouse]),
-                           mirror_factory=FakeMirror, enable_audio=False, enable_discovery=False, export_dbus=False)
-        self.lap = Daemon(self.lap_cfg, shell=FakeShell(1366, 768), inputs=FakeInputs([touchpad]),
-                          mirror_factory=FakeMirror, enable_audio=False, enable_discovery=False, export_dbus=False)
+        self.desk = Service(self.desk_cfg, shell=FakeShell(1920, 1080), enable_audio=False, enable_discovery=False)
+        self.lap = Service(self.lap_cfg, shell=FakeShell(1366, 768), enable_audio=False, enable_discovery=False)
         on_main(self.desk.start)
         on_main(self.lap.start)
 
     def tearDown(self):
-        for d in (getattr(self, 'desk', None), getattr(self, 'lap', None)):
-            if d:
-                on_main(d._shutdown)
+        for s in (getattr(self, 'desk', None), getattr(self, 'lap', None)):
+            if s:
+                on_main(s.shutdown)
 
-    def test_full_flow(self):
-        FakeMirror.instances.clear()
+    def test_two_cursors(self):
         self.start_pair()
-        self.assertTrue(wait_for(lambda: self.desk.linked() and self.lap.linked()), 'did not connect')
+        desk, lap = self.desk, self.lap
+        self.assertTrue(wait_for(lambda: desk.linked() and lap.linked()), 'did not connect')
 
-        # Laptop adopted the newer arrangement, mirrored to its point of view.
-        self.assertTrue(wait_for(lambda: self.lap.shared()['layout'] == {'side': 'left', 'offset': -100}))
-        # Each side built a virtual copy of the other's device.
-        self.assertTrue(wait_for(lambda: len(self.desk.mirrors) == 1 and len(self.lap.mirrors) == 1))
-        self.assertEqual(self.lap.mirrors[1].desc['name'], 'Mouse')
-        self.assertEqual(self.desk.mirrors[1].desc['name'], 'Touchpad')
-        # Both cursors show their own label; edges armed.
-        self.assertTrue(wait_for(lambda: self.lap.shell.zones and self.desk.shell.zones))
-        self.assertEqual(self.desk.shell.cursor['label'], 'Desktop')
-        z = self.desk.shell.zones[0]
+        # The laptop adopted the newer arrangement, mirrored to its point of view.
+        self.assertTrue(wait_for(lambda: lap.shared()['layout'] == {'side': 'left', 'offset': -100}))
+        self.assertTrue(wait_for(lambda: desk.shell.zones and lap.shell.zones))
+        z = desk.shell.zones[0]
         self.assertEqual((z['x0'], z['y0'], z['x1'], z['y1']), (1919, 100, 1920, 868))
+        self.assertTrue(desk.shell.status['connected'])
+        self.assertEqual(desk.shell.status['peer']['name'], 'Laptop')
 
-        # Desktop mouse pushes the cursor over its right edge.
-        on_main(lambda: self.desk._on_zone_hit(z['id'], 1919, 500))
-        self.assertTrue(wait_for(lambda: self.lap.shell.warps == [(2, 400)]), self.lap.shell.warps)
-        self.assertEqual(self.desk.inputs.mode, 'remote')
-        self.assertEqual(self.lap.inputs.mode, 'local')
-        self.assertEqual(self.desk.shell.cursor, {'mode': 'hidden'})
-        self.assertTrue(wait_for(lambda: self.lap.shell.cursor.get('label') == 'Desktop'))
-        self.assertEqual(self.lap.shell.cursor['color'], '#2f7de1')
-        self.assertEqual(self.desk.shell.zones, [])
+        # The desktop cursor reaches its right edge: it appears on the laptop as a visitor.
+        on_main(lambda: desk.on_zone_hit(1919, 500))
+        self.assertTrue(wait_for(lambda: lap.shell.visitor == ('Desktop', '#2f7de1', 2, 400)), lap.shell.visitor)
+        self.assertTrue(desk.away)
+        self.assertTrue(wait_for(lambda: lap.visitor and lap.shell.status['visitor']))
 
-        # Desktop mouse events land on the laptop's virtual mouse.
-        frame = [(E_REL, 0, 5), (E_REL, 1, -3), (E_SYN, 0, 0)]
-        self.desk._on_local_frame(1, frame)
-        self.assertTrue(wait_for(lambda: self.lap.mirrors[1].frames == [frame]))
+        # Desktop mouse/keyboard input reaches the visitor, in order.
+        events = [(1, 0, 5.0, -3.0), (2, 1, 1.0, 0.0), (2, 1, 0.0, 0.0), (5, 30, 1.0, 0.0), (5, 30, 0.0, 0.0)]
+        on_main(lambda: desk.on_local_events(events))
+        self.assertTrue(wait_for(lambda: lap.shell.vevents == events), lap.shell.vevents)
 
-        # The laptop's own touchpad takes over: label switches to Laptop.
-        self.lap._on_local_activity()
-        self.assertTrue(wait_for(lambda: self.lap.shell.cursor.get('label') == 'Laptop'))
+        # The visitor reaches the laptop's left edge: the desktop cursor comes back.
+        on_main(lambda: lap.on_visitor_zone_hit(0, 400))
+        self.assertTrue(wait_for(lambda: desk.shell.captures[-1:] == [(False, 1917, 500)]), desk.shell.captures)
+        self.assertFalse(desk.away)
+        self.assertFalse(lap.visitor)
+        self.assertEqual(lap.shell.vleaves, 1)
 
-        # Cursor goes back across the laptop's left edge.
-        lz = self.lap.shell.zones[0]
-        on_main(lambda: self.lap._on_zone_hit(lz['id'], 0, 400))
-        self.assertTrue(wait_for(lambda: self.desk.shell.warps == [(1917, 500)]), self.desk.shell.warps)
-        self.assertTrue(wait_for(lambda: self.lap.inputs.mode == 'remote' and self.desk.inputs.mode == 'local'))
-        # It was the laptop's touchpad that pushed it, so the desktop shows the Laptop label.
-        self.assertTrue(wait_for(lambda: self.desk.shell.cursor.get('label') == 'Laptop'))
-        # The laptop's virtual copy of the desktop mouse was released when the cursor left the laptop.
-        self.assertGreaterEqual(self.lap.mirrors[1].resets, 1)
+        # Both cursors cross at the same time: each screen has the other's cursor.
+        on_main(lambda: desk.on_zone_hit(1919, 300))
+        on_main(lambda: lap.on_zone_hit(0, 200))
+        self.assertTrue(wait_for(lambda: lap.shell.visitor and desk.shell.visitor))
+        self.assertEqual(desk.shell.visitor, ('Laptop', '#e0613a', 1917, 300))
+        self.assertTrue(desk.away and lap.away and desk.visitor and lap.visitor)
 
-        # Ctrl+Alt+Shift+Esc on the laptop pulls the cursor back there.
-        on_main(self.lap._pull_here)
-        self.assertTrue(wait_for(lambda: self.lap.focus_owner == self.lap.me and self.desk.focus_owner == self.lap.me))
-        self.assertTrue(wait_for(lambda: self.desk.inputs.mode == 'remote'))
+        # Ctrl+Alt+Shift+Esc on the laptop: its cursor comes home to the screen center.
+        on_main(lambda: lap.on_action('home'))
+        self.assertEqual(lap.shell.captures[-1], (False, 683, 384))
+        self.assertTrue(wait_for(lambda: not desk.visitor))
+        self.assertTrue(desk.away)           # the desktop cursor is still on the laptop
 
-        # Disconnect: everything goes back to normal on both sides.
-        on_main(lambda: self.desk.conn.close('test'))
-        self.assertTrue(wait_for(lambda: not self.desk.linked() and not self.lap.linked()))
-        self.assertTrue(wait_for(lambda: self.lap.shell.cursor == {'mode': 'off'}
-                                 and self.desk.shell.cursor == {'mode': 'off'}))
-        self.assertEqual(self.desk.inputs.mode, 'local')
-        self.assertEqual(self.lap.inputs.mode, 'local')
-        self.assertTrue(all(m.closed for m in FakeMirror.instances))
+        # Clipboard: copy on the desktop, paste on the laptop. No echo back.
+        on_main(lambda: desk.on_clipboard(TEXT, b'hello from the desktop'))
+        self.assertTrue(wait_for(lambda: lap.shell.clip == [(TEXT, b'hello from the desktop')]), lap.shell.clip)
+        on_main(lambda: lap.on_clipboard(TEXT, b'hello from the desktop'))
+        time.sleep(0.5)
+        self.assertEqual(desk.shell.clip, [])
+        png = b'\x89PNG\r\n\x1a\n' + bytes(range(256)) * 400
+        on_main(lambda: lap.on_clipboard('image/png', png))
+        self.assertTrue(wait_for(lambda: desk.shell.clip == [('image/png', png)]))
 
-        # And it reconnects on its own.
-        self.assertTrue(wait_for(lambda: self.desk.linked() and self.lap.linked(), timeout=10), 'no reconnect')
+        # Sound: headphones on the desktop; switch to hearing the laptop.
+        on_main(lambda: desk.set_headphones('here'))
+        self.assertTrue(wait_for(lambda: lap.shared()['headphones'] == desk.me and lap.shared()['listen'] == desk.me))
+        on_main(lambda: lap.on_action('listen-toggle'))
+        self.assertTrue(wait_for(lambda: desk.shared()['listen'] == lap.me))
 
-    def test_wrong_code_is_rejected(self):
+        # Disconnect: the desktop cursor comes home, the visitor disappears on the laptop.
+        on_main(lambda: desk.conn.close('test'))
+        self.assertTrue(wait_for(lambda: not desk.linked() and not lap.linked()))
+        self.assertTrue(wait_for(lambda: not desk.away), 'desktop cursor stayed away')
+        self.assertEqual(desk.shell.captures[-1], (False, 960, 540))
+        self.assertTrue(wait_for(lambda: lap.shell.visitor is None and not lap.visitor))
+        self.assertTrue(wait_for(lambda: lap.shell.zones == [] and desk.shell.zones == []))
+
+        # And they reconnect on their own.
+        self.assertTrue(wait_for(lambda: desk.linked() and lap.linked(), timeout=10), 'no reconnect')
+
+    def test_refuses_to_cross_when_not_connected(self):
         self.start_pair(code_b=C.new_pairing_code())
         time.sleep(3.5)
         self.assertFalse(self.desk.linked())
         self.assertFalse(self.lap.linked())
+        on_main(lambda: self.desk.on_zone_hit(1919, 500))
+        self.assertEqual(self.desk.shell.captures[-1], (False, 1911, 500))
+        self.assertFalse(self.desk.away)
 
 
 if __name__ == '__main__':

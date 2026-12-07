@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.blip-helper" path="/org/gnome/shell/extensions/blip-helper/">
+    <key name="toggle-listen" type="as">
+      <default><![CDATA[['<Super><Alt>h']]]></default>
+      <summary>Switch which computer you hear in the headphones</summary>
+    </key>
+  </schema>
+</schemalist>

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Starts Blip. Uses the source tree this script sits in, if any; otherwise the
+# installed copy in ~/.local/share/blip (or $BLIP_HOME).
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -n "${BLIP_HOME:-}" ]; then
+  APP="$BLIP_HOME"
+elif [ -f "$HERE/blip/__init__.py" ]; then
+  APP="$HERE"
+else
+  APP="${XDG_DATA_HOME:-$HOME/.local/share}/blip"
+fi
+PYTHONPATH="$APP${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+exec python3 -m blip "$@"

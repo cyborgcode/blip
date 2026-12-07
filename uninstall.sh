@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# Removes LinkDesk for the current user. Add --purge to also delete the pairing/config.
+# Removes Blip for the current user. Add --purge to also forget the pairing and settings.
 set -uo pipefail
 
-EXT_UUID="linkdesk@linkdesk.local"
+APP_ID="io.github.cyborgcode.Blip"
+UUID="blip-helper@cyborgcode.github.io"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 
-systemctl --user disable --now linkdesk.service 2>/dev/null
-rm -f "$HOME/.config/systemd/user/linkdesk.service"
-systemctl --user daemon-reload
+systemctl --user disable --now blip.service >/dev/null 2>&1
+gdbus call --session --dest "$APP_ID" --object-path /io/github/cyborgcode/Blip \
+  --method org.gtk.Actions.Activate quit '[]' '{}' >/dev/null 2>&1
+rm -f "$UNIT_DIR/blip.service"
+systemctl --user daemon-reload >/dev/null 2>&1
 
-python3 - "$EXT_UUID" <<'EOF'
+python3 - "$UUID" <<'EOF'
 import ast, subprocess, sys
 uuid = sys.argv[1]
 cur = subprocess.run(['gsettings', 'get', 'org.gnome.shell', 'enabled-extensions'],
@@ -18,15 +23,16 @@ if uuid in items:
     items.remove(uuid)
     subprocess.run(['gsettings', 'set', 'org.gnome.shell', 'enabled-extensions', str(items)])
 EOF
-rm -rf "$HOME/.local/share/gnome-shell/extensions/$EXT_UUID" "$HOME/.local/share/linkdesk" "$HOME/.local/bin/linkdesk"
+
+rm -rf "$DATA/gnome-shell/extensions/$UUID" "$DATA/blip" "$HOME/.local/bin/blip"
+rm -f "$DATA/applications/$APP_ID.desktop" "$DATA/icons/hicolor/scalable/apps/$APP_ID.svg"
+update-desktop-database -q "$DATA/applications" >/dev/null 2>&1
+gtk-update-icon-cache -q -t -f "$DATA/icons/hicolor" >/dev/null 2>&1
 
 if [ "${1:-}" = "--purge" ]; then
-  rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/linkdesk"
+  rm -rf "${BLIP_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/blip}"
+  echo "Blip removed, along with its pairing and settings."
+else
+  echo "Blip removed. Your pairing and settings are kept in ~/.config/blip (use --purge to delete them)."
 fi
-
-echo "Removing system changes (sudo will ask for your password)"
-sudo rm -f /etc/udev/rules.d/60-linkdesk-uinput.rules /etc/modules-load.d/linkdesk-uinput.conf
-sudo udevadm control --reload-rules
-sudo gpasswd -d "$USER" input >/dev/null 2>&1 || true
-
-echo "LinkDesk removed. Log out and back in to finish."
+echo "GNOME keeps Blip's helper loaded until you log out."

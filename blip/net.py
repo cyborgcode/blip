@@ -19,9 +19,9 @@ import subprocess
 import threading
 import time
 
-log = logging.getLogger('linkdesk.net')
+log = logging.getLogger('blip.net')
 
-PSK_IDENTITY = 'linkdesk-v1'
+PSK_IDENTITY = 'blip-v1'
 CIPHERS = 'ECDHE-PSK-CHACHA20-POLY1305'
 IDLE_TIMEOUT = 6.0      # no bytes for this long = peer is gone (pings are every 1s)
 PING_INTERVAL = 1.0
@@ -29,11 +29,13 @@ PING_INTERVAL = 1.0
 KIND_JSON = 1
 KIND_EVENTS = 2
 KIND_AUDIO = 3
+KIND_CLIP = 4
 
 _HDR = struct.Struct('!IB')
-_EV_HDR = struct.Struct('!HH')
-_EV = struct.Struct('!HHi')
-MAX_FRAME = 4 * 1024 * 1024
+_EV_COUNT = struct.Struct('!H')
+_EV = struct.Struct('!Bidd')     # type, code, a, b (see the shell helper's event list)
+MAX_FRAME = 20 * 1024 * 1024
+MAX_CLIP = 16 * 1024 * 1024
 
 
 def psk_supported():
@@ -128,13 +130,24 @@ class TLSChannel:
             pass
 
 
-def encode_events(dev_id, events):
-    return _EV_HDR.pack(dev_id, len(events)) + b''.join(_EV.pack(t, c, v) for t, c, v in events)
+def encode_events(events):
+    return _EV_COUNT.pack(len(events)) + b''.join(
+        _EV.pack(int(t), int(c), float(a), float(b)) for t, c, a, b in events)
 
 
 def decode_events(payload):
-    dev_id, n = _EV_HDR.unpack_from(payload, 0)
-    return dev_id, [_EV.unpack_from(payload, 4 + i * 8) for i in range(n)]
+    (n,) = _EV_COUNT.unpack_from(payload, 0)
+    return [_EV.unpack_from(payload, _EV_COUNT.size + i * _EV.size) for i in range(n)]
+
+
+def encode_clip(mime, data):
+    m = mime.encode()
+    return bytes([len(m)]) + m + bytes(data)
+
+
+def decode_clip(payload):
+    n = payload[0]
+    return payload[1:1 + n].decode(), payload[1 + n:]
 
 
 class Connection:
@@ -157,8 +170,8 @@ class Connection:
         return self._closed.is_set()
 
     def start(self):
-        threading.Thread(target=self._reader, name='ld-read', daemon=True).start()
-        threading.Thread(target=self._writer, name='ld-write', daemon=True).start()
+        threading.Thread(target=self._reader, name='blip-read', daemon=True).start()
+        threading.Thread(target=self._writer, name='blip-write', daemon=True).start()
 
     # --- sending -------------------------------------------------------
     def _enqueue(self, kind, payload):
@@ -179,8 +192,8 @@ class Connection:
     def send_json(self, obj):
         self._enqueue(KIND_JSON, json.dumps(obj, separators=(',', ':')).encode())
 
-    def send_events(self, dev_id, events):
-        self._enqueue(KIND_EVENTS, encode_events(dev_id, events))
+    def send_events(self, events):
+        self._enqueue(KIND_EVENTS, encode_events(events))
 
     def send_audio(self, chunk):
         self._enqueue(KIND_AUDIO, chunk)
@@ -247,6 +260,8 @@ class Connection:
             self.on_message(self, 'events', decode_events(payload))
         elif kind == KIND_AUDIO:
             self.on_message(self, 'audio', payload)
+        elif kind == KIND_CLIP:
+            self.on_message(self, 'clip', decode_clip(payload))
 
     def close(self, reason='closed'):
         with self._close_lock:
@@ -281,6 +296,26 @@ def _hello_exchange(channel, my_hello, server_side):
                     raise ValueError('expected hello')
                 rest = bytes(buf[4 + length:])
                 return hello, rest
+
+
+def send_frame(channel, kind, payload):
+    channel.send(_HDR.pack(len(payload) + 1, kind) + payload)
+
+
+def recv_frame(channel, limit=MAX_FRAME):
+    """Read exactly one frame from a channel (used for one-shot connections)."""
+    buf = bytearray()
+    while True:
+        if len(buf) >= _HDR.size:
+            length, kind = _HDR.unpack_from(buf, 0)
+            if length < 1 or length > limit:
+                raise ValueError('bad frame length %d' % length)
+            if len(buf) >= 4 + length:
+                return kind, bytes(buf[5:4 + length])
+        data = channel.recv()
+        if not data:
+            raise ConnectionError('closed before the frame arrived')
+        buf.extend(data)
 
 
 class _PrefixedChannel:
@@ -321,7 +356,7 @@ class Server(threading.Thread):
     """Accepts connections; on_accept(channel, hello, addr) decides what to do."""
 
     def __init__(self, port, psk, make_hello, on_accept):
-        super().__init__(name='ld-server', daemon=True)
+        super().__init__(name='blip-server', daemon=True)
         self.port = port
         self.psk = psk
         self.make_hello = make_hello
@@ -406,7 +441,7 @@ class Discovery(threading.Thread):
     """Announces this machine on the LAN and reports peers with the same pairing."""
 
     def __init__(self, port, group, node_id, name, service_port, on_peer, interval=2.0):
-        super().__init__(name='ld-discovery', daemon=True)
+        super().__init__(name='blip-discovery', daemon=True)
         self.port = port
         self.group = group
         self.node_id = node_id
@@ -425,7 +460,7 @@ class Discovery(threading.Thread):
         except OSError as e:
             log.warning('discovery disabled (cannot bind UDP %d: %s)', self.port, e)
             return
-        beacon = json.dumps({'linkdesk': 1, 'group': self.group, 'node': self.node_id,
+        beacon = json.dumps({'blip': 1, 'group': self.group, 'node': self.node_id,
                              'name': self.name, 'port': self.service_port}).encode()
         next_send = 0.0
         targets = _broadcast_addrs()
@@ -450,7 +485,7 @@ class Discovery(threading.Thread):
                 msg = json.loads(data)
             except (OSError, ValueError):
                 continue
-            if msg.get('linkdesk') != 1 or msg.get('group') != self.group or msg.get('node') == self.node_id:
+            if msg.get('blip') != 1 or msg.get('group') != self.group or msg.get('node') == self.node_id:
                 continue
             self.on_peer(addr[0], int(msg.get('port', 0)), msg.get('node'), msg.get('name'))
         s.close()

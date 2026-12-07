@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Blip
+GenericName=Share mouse and keyboard
+Comment=Use your desktop and laptop side by side, each with its own cursor
+Exec=blip
+Icon=io.github.cyborgcode.Blip
+Terminal=false
+Categories=Utility;GTK;
+Keywords=mouse;keyboard;touchpad;cursor;share;screen;clipboard;headphones;
+StartupNotify=true
+SingleMainWindow=true

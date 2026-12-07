@@ -1,27 +1,24 @@
-"""'Arrange screens' window: drag the other machine's screen to where it physically sits,
-like GNOME's Displays settings. The cursor crosses wherever the two screens touch."""
+"""'Arrange screens': drag the other computer's screen to where it sits on your desk,
+like GNOME's Displays settings. The cursors cross wherever the two screens touch."""
 
-import json
 import math
-import sys
 
 import gi
 
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
+gi.require_version('Pango', '1.0')
 gi.require_version('PangoCairo', '1.0')
 import cairo  # noqa: E402
-from gi.repository import Adw, Gio, GLib, Gtk, PangoCairo  # noqa: E402
+from gi.repository import Adw, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 from . import layout as L  # noqa: E402
 
-DAEMON_BUS = 'io.github.linkdesk.Daemon'
-DAEMON_PATH = '/io/github/linkdesk/Daemon'
 MARGIN = 28
 
 
 def _rgb(hex_color):
-    h = hex_color.lstrip('#')
+    h = (hex_color or '#2f7de1').lstrip('#')
     if len(h) == 3:
         h = ''.join(c * 2 for c in h)
     n = int(h, 16)
@@ -38,14 +35,23 @@ def _rounded(cr, x, y, w, h, r):
     cr.close_path()
 
 
-class ArrangeWindow(Adw.ApplicationWindow):
-    def __init__(self, app, status, bus):
-        super().__init__(application=app, title='Arrange screens', default_width=820, default_height=560)
-        self.bus = bus
+def describe(layout, me, peer):
+    side, off = layout['side'], layout['offset']
+    if side in ('left', 'right'):
+        text = '%s is to the %s of %s' % (peer, side, me)
+    else:
+        text = '%s is %s %s' % (peer, 'above' if side == 'top' else 'below', me)
+    return text
+
+
+class ArrangeDialog(Adw.Dialog):
+    def __init__(self, status, on_apply):
+        super().__init__(title='Arrange screens', content_width=800, content_height=580)
+        self.on_apply = on_apply
         me = status['me']
         peer = status.get('peer') or {}
         self.me_name, self.me_color = me['name'], me['color']
-        self.peer_name = peer.get('name') or 'Other machine'
+        self.peer_name = peer.get('name') or 'Other computer'
         self.peer_color = peer.get('color') or '#e0613a'
         self.my_size = (me['screen']['w'], me['screen']['h']) if me.get('screen') else (1920, 1080)
         self.peer_known = bool(peer.get('screen'))
@@ -63,14 +69,13 @@ class ArrangeWindow(Adw.ApplicationWindow):
         view.add_top_bar(header)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                      margin_top=12, margin_bottom=18, margin_start=18, margin_end=18)
+                      margin_top=6, margin_bottom=18, margin_start=18, margin_end=18)
         hint = Gtk.Label(label='Drag the other screen to where it sits on your desk. '
-                               'The cursor moves across wherever the two screens touch.',
-                         wrap=True, xalign=0)
+                               'The cursors cross wherever the two screens touch.', wrap=True, xalign=0)
         hint.add_css_class('dim-label')
         box.append(hint)
 
-        self.area = Gtk.DrawingArea(hexpand=True, vexpand=True, content_width=640, content_height=380)
+        self.area = Gtk.DrawingArea(hexpand=True, vexpand=True, content_width=640, content_height=360)
         self.area.set_draw_func(self._draw)
         drag = Gtk.GestureDrag()
         drag.connect('drag-begin', self._drag_begin)
@@ -82,18 +87,15 @@ class ArrangeWindow(Adw.ApplicationWindow):
         self.info = Gtk.Label(xalign=0, wrap=True)
         box.append(self.info)
         view.set_content(box)
-        self.set_content(view)
+        self.set_child(view)
         self._update_info()
 
-    # geometry ---------------------------------------------------------------
     def _transform(self, aw, ah):
         W, H = self.my_size
         w, h = self.peer_size
         span_w, span_h = W + 2 * w, H + 2 * h
         s = min((aw - 2 * MARGIN) / span_w, (ah - 2 * MARGIN) / span_h)
-        ox = aw / 2 - W * s / 2
-        oy = ah / 2 - H * s / 2
-        self._xf = (s, ox, oy)
+        self._xf = (s, aw / 2 - W * s / 2, ah / 2 - H * s / 2)
         return self._xf
 
     def _peer_origin(self):
@@ -119,19 +121,34 @@ class ArrangeWindow(Adw.ApplicationWindow):
                 cr.set_dash([7, 5])
             cr.stroke()
             cr.set_dash([])
-            for i, (text, size, alpha) in enumerate(((name, 15, 1.0), ('%d × %d' % (sw, sh), 11, 0.65))):
+            # Two centered lines (name, size) that always stay inside the screen, whatever
+            # the text size setting: long names are cut with "…", and the size line is
+            # left out when the screen is drawn too small for both.
+            lines = []
+            for text, size, bold, alpha in ((name, 15, True, 1.0), ('%d × %d' % (sw, sh), 11, False, 0.65)):
                 lay = self.area.create_pango_layout(None)
                 lay.set_markup('<span size="%d" weight="%s">%s</span>' % (
-                    size * 1024, 'bold' if i == 0 else 'normal', GLib.markup_escape_text(text)), -1)
-                tw, th = lay.get_pixel_size()
+                    size * 1024, 'bold' if bold else 'normal', GLib.markup_escape_text(text)), -1)
+                lay.set_width(int(max(SW - 16, 1) * Pango.SCALE))
+                lay.set_ellipsize(Pango.EllipsizeMode.END)
+                lay.set_alignment(Pango.Alignment.CENTER)
+                lines.append((lay, alpha))
+            heights = [lay.get_pixel_size()[1] for lay, _ in lines]
+            if sum(heights) + 4 > SH - 8:
+                lines, heights = lines[:1], heights[:1]
+            y = Y + SH / 2 - (sum(heights) + 4 * (len(lines) - 1)) / 2
+            for (lay, alpha), th in zip(lines, heights):
+                if th > SH - 4:
+                    break           # not even the name fits; the color still tells them apart
                 cr.set_source_rgba(*fg, alpha)
-                cr.move_to(X + SW / 2 - tw / 2, Y + SH / 2 - th + i * (th + 4) - (2 if i == 0 else 0))
+                cr.move_to(X + 8, y)
                 PangoCairo.show_layout(cr, lay)
+                y += th + 4
 
         screen(0, 0, W, H, self.me_name + ' (this one)', self.me_color, False)
         screen(px, py, w, h, self.peer_name, self.peer_color, not self.peer_known)
 
-        # Highlight the shared edge, where the cursor crosses.
+        # Highlight the shared edge, where the cursors cross.
         side = self.layout['side']
         if side in ('left', 'right'):
             x = W if side == 'right' else 0
@@ -149,7 +166,6 @@ class ArrangeWindow(Adw.ApplicationWindow):
             cr.line_to(ox + seg[1][0] * s, oy + seg[1][1] * s)
             cr.stroke()
 
-    # dragging ---------------------------------------------------------------
     def _drag_begin(self, gesture, x, y):
         s, ox, oy = self._xf
         px, py = self._peer_origin()
@@ -165,9 +181,7 @@ class ArrangeWindow(Adw.ApplicationWindow):
         if not self._drag_from:
             return
         s = self._xf[0]
-        px = self._drag_from[0] + dx / s
-        py = self._drag_from[1] + dy / s
-        lay = L.snap(self.my_size, self.peer_size, px, py)
+        lay = L.snap(self.my_size, self.peer_size, self._drag_from[0] + dx / s, self._drag_from[1] + dy / s)
         # Gentle magnets for "aligned at start / centered / aligned at end".
         W, H = self.my_size
         w, h = self.peer_size
@@ -181,56 +195,14 @@ class ArrangeWindow(Adw.ApplicationWindow):
         self._update_info()
 
     def _update_info(self):
-        side, off = self.layout['side'], self.layout['offset']
-        text = '%s is to the %s of %s' % (self.peer_name, side, self.me_name) if side in ('left', 'right') \
-            else '%s is %s %s' % (self.peer_name, 'above' if side == 'top' else 'below', self.me_name)
-        if off:
-            text += ', shifted %+d px' % off
+        text = describe(self.layout, self.me_name, self.peer_name)
+        if self.layout['offset']:
+            text += ', shifted %+d px' % self.layout['offset']
         text += '.'
         if not self.peer_known:
-            text += '  (Its real size shows up once the two machines have connected.)'
+            text += '  (Its real size shows up once the two computers have connected.)'
         self.info.set_text(text)
 
     def _apply(self, *_):
-        try:
-            self.bus.call_sync(DAEMON_BUS, DAEMON_PATH, DAEMON_BUS, 'SetLayout',
-                               GLib.Variant('(si)', (self.layout['side'], int(self.layout['offset']))),
-                               None, Gio.DBusCallFlags.NONE, 3000, None)
-        except GLib.Error as e:
-            _error(self, 'Could not save the arrangement', e.message)
-            return
+        self.on_apply(dict(self.layout))
         self.close()
-
-
-def _error(parent, title, body):
-    dlg = Adw.AlertDialog(heading=title, body=body)
-    dlg.add_response('ok', 'OK')
-    dlg.present(parent)
-
-
-def get_status(bus):
-    res = bus.call_sync(DAEMON_BUS, DAEMON_PATH, DAEMON_BUS, 'GetStatus', None,
-                        GLib.VariantType.new('(s)'), Gio.DBusCallFlags.NONE, 3000, None)
-    return json.loads(res.unpack()[0])
-
-
-def main():
-    app = Adw.Application(application_id='io.github.linkdesk.Arrange')
-
-    def activate(app):
-        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        try:
-            status = get_status(bus)
-        except GLib.Error:
-            win = Adw.ApplicationWindow(application=app, title='LinkDesk', default_width=420, default_height=200)
-            win.present()
-            dlg = Adw.AlertDialog(heading='LinkDesk is not running',
-                                  body='Start it with:  systemctl --user start linkdesk')
-            dlg.add_response('ok', 'OK')
-            dlg.connect('response', lambda *a: win.close())
-            dlg.present(win)
-            return
-        ArrangeWindow(app, status, bus).present()
-
-    app.connect('activate', activate)
-    return app.run([sys.argv[0]])

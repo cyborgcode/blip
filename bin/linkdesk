@@ -1,9 +1,0 @@
-#!/bin/sh
-# Runs the installed copy (~/.local/share/linkdesk), or the source tree next to this script.
-APP="${LINKDESK_HOME:-$HOME/.local/share/linkdesk}"
-if [ ! -d "$APP/linkdesk" ]; then
-  APP="$(cd "$(dirname "$0")/.." && pwd)"
-fi
-PYTHONPATH="$APP${PYTHONPATH:+:$PYTHONPATH}"
-export PYTHONPATH
-exec python3 -m linkdesk "$@"
