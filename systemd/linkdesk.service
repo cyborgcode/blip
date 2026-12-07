@@ -1,0 +1,14 @@
+[Unit]
+Description=LinkDesk: share keyboard, mouse, touchpad and headphones with another machine
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/linkdesk run
+Restart=always
+RestartSec=3
+# Exit code 2 = not paired yet; don't spin.
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=graphical-session.target

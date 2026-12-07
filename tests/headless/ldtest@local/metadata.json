@@ -1,0 +1,6 @@
+{
+  "uuid": "ldtest@local",
+  "name": "LinkDesk test helper",
+  "description": "Screenshots for the headless integration test.",
+  "shell-version": ["46", "47", "48", "49", "50"]
+}

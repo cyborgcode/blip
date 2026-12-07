@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+# Local pairing/config must never be committed
+config.json

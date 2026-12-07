@@ -1,0 +1,7 @@
+{
+  "uuid": "linkdesk@linkdesk.local",
+  "name": "LinkDesk",
+  "description": "Labeled cursors and screen-edge handoff for LinkDesk, which shares one keyboard, mouse and touchpad between two computers.",
+  "shell-version": ["46", "47", "48", "49", "50"],
+  "version": 1
+}
